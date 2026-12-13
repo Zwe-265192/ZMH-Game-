@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Zwe Myat Htet">
+<meta name="theme-color" content="#1a1a2e">
+<title>Zwe Myat Htet - Block Puzzle</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: #1a1a2e;
+    font-family: -apple-system, 'Pyidaungsu', sans-serif;
+    color: #fff;
+    overflow: hidden;
+    touch-action: manipulation;
+  }
+  #game {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 8px;
+  }
+  #title {
+    font-size: 18px;
+    font-weight: bold;
+    color: #4ade80;
+    margin-bottom: 6px;
+    letter-spacing: 1px;
+    text-shadow: 0 0 8px rgba(74,222,128,0.5);
+  }
+  #scoreBar {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    max-width: 320px;
+    margin-bottom: 8px;
+    font-size: 15px;
+  }
+  #scoreBar b { color: #4ade80; }
+  #boardWrap {
+    position: relative;
+    width: min(90vw, 320px);
+    aspect-ratio: 10 / 20;
+    background: #0f0f1e;
+    border-radius: 8px;
+    padding: 2px;
+    box-shadow: 0 0 20px rgba(74,222,128,0.15);
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+  }
+  #controls {
+    display: flex;
+    gap: 6px;
+    margin-top: 10px;
+    width: 100%;
+    max-width: 320px;
+    justify-content: space-between;
+  }
+  #controls button {
+    flex: 1;
+    padding: 14px 0;
+    font-size: 18px;
+    background: #2d2d4a;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-weight: bold;
+  }
+  #controls button:active { background: #4a4a7a; }
+  #overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.85);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 20px;
+    z-index: 10;
+  }
+  #overlay.show { display: flex; }
+  #overlay h2 { font-size: 26px; margin-bottom: 4px; color: #4ade80; }
+  #overlay h3 { font-size: 18px; margin-bottom: 16px; color: #f87171; }
+  #overlay p { margin-bottom: 20px; font-size: 16px; color: #ccc; }
+  #overlay button {
+    padding: 14px 32px;
+    font-size: 17px;
+    background: #4ade80;
+    color: #111;
+    border: none;
+    border-radius: 10px;
+    font-weight: bold;
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="title">🎮 ZWE MYAT HTET 🎮</div>
+  <div id="scoreBar">
+    <div>Score: <b id="score">0</b></div>
+    <div>Lines: <b id="lines">0</b></div>
+  </div>
+  <div id="boardWrap">
+    <canvas id="board"></canvas>
+  </div>
+  <div id="controls">
+    <button id="left">◀</button>
+    <button id="rot">⟳</button>
+    <button id="right">▶</button>
+    <button id="down">▼</button>
+  </div>
+</div>
+
+<div id="overlay">
+  <h2>ZWE MYAT HTET</h2>
+  <h3>Game Over!</h3>
+  <p>Score: <span id="finalScore">0</span></p>
+  <button onclick="restart()">ပြန်ကစား</button>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20;
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+window.addEventListener('resize', resize);
+
+const COLORS = {
+  I: '#00f0f0', O: '#f0f000', T: '#a000f0',
+  S: '#00f000', Z: '#f00000', J: '#0000f0', L: '#f0a000'
+};
+const SHAPES = {
+  I: [[1,1,1,1]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1]],
+  S: [[0,1,1],[1,1,0]],
+  Z: [[1,1,0],[0,1,1]],
+  J: [[1,0,0],[1,1,1]],
+  L: [[0,0,1],[1,1,1]]
+};
+
+let board, current, dropInterval = 700, lastDrop = 0;
+let score = 0, lines = 0, gameOver = false;
+
+function createBoard() { return Array.from({length: ROWS}, () => Array(COLS).fill(null)); }
+
+function randomPiece() {
+  const keys = Object.keys(SHAPES);
+  const k = keys[Math.floor(Math.random() * keys.length)];
+  const shape = SHAPES[k].map(r => [...r]);
+  return { shape, color: COLORS[k], x: Math.floor((COLS - shape[0].length) / 2), y: 0 };
+}
+
+function collides(shape, ox, oy) {
+  for (let y = 0; y < shape.length; y++)
+    for (let x = 0; x < shape[y].length; x++) {
+      if (!shape[y][x]) continue;
+      const nx = ox + x, ny = oy + y;
+      if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
+      if (ny >= 0 && board[ny][nx]) return true;
+    }
+  return false;
+}
+
+function merge() {
+  current.shape.forEach((row, y) => row.forEach((v, x) => {
+    if (v) board[current.y + y][current.x + x] = current.color;
+  }));
+}
+
+function rotate() {
+  const s = current.shape;
+  const rotated = s[0].map((_, i) => s.map(row => row[i]).reverse());
+  if (!collides(rotated, current.x, current.y)) current.shape = rotated;
+  else if (!collides(rotated, current.x - 1, current.y)) { current.shape = rotated; current.x--; }
+  else if (!collides(rotated, current.x + 1, current.y)) { current.shape = rotated; current.x++; }
+}
+
+function clearLines() {
+  let cleared = 0;
+  for (let y = ROWS - 1; y >= 0; y--) {
+    if (board[y].every(c => c)) {
+      board.splice(y, 1);
+      board.unshift(Array(COLS).fill(null));
+      cleared++; y++;
+    }
+  }
+  if (cleared) {
+    lines += cleared;
+    score += [0, 100, 300, 500, 800][cleared] || 800;
+    document.getElementById('score').textContent = score;
+    document.getElementById('lines').textContent = lines;
+    dropInterval = Math.max(150, 700 - lines * 20);
+  }
+}
+
+function spawn() {
+  current = randomPiece();
+  if (collides(current.shape, current.x, current.y)) endGame();
+}
+
+function endGame() {
+  gameOver = true;
+  document.getElementById('finalScore').textContent = score;
+  document.getElementById('overlay').classList.add('show');
+}
+
+function restart() {
+  board = createBoard();
+  score = 0; lines = 0; gameOver = false; dropInterval = 700;
+  document.getElementById('score').textContent = 0;
+  document.getElementById('lines').textContent = 0;
+  document.getElementById('overlay').classList.remove('show');
+  spawn();
+  lastDrop = performance.now();
+  requestAnimationFrame(loop);
+}
+
+function drawCell(x, y, color) {
+  const cw = canvas.clientWidth / COLS;
+  const ch = canvas.clientHeight / ROWS;
+  ctx.fillStyle = color;
+  ctx.fillRect(x * cw + 1, y * ch + 1, cw - 2, ch - 2);
+}
+
+function draw() {
+  if (!board) return;
+  const cw = canvas.clientWidth / COLS;
+  const ch = canvas.clientHeight / ROWS;
+  ctx.fillStyle = '#0f0f1e';
+  ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+  ctx.strokeStyle = '#1e1e30';
+  ctx.lineWidth = 1;
+  for (let x = 1; x < COLS; x++) { ctx.beginPath(); ctx.moveTo(x*cw,0); ctx.lineTo(x*cw,canvas.clientHeight); ctx.stroke(); }
+  for (let y = 1; y < ROWS; y++) { ctx.beginPath(); ctx.moveTo(0,y*ch); ctx.lineTo(canvas.clientWidth,y*ch); ctx.stroke(); }
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (board[y][x]) drawCell(x, y, board[y][x]);
+  if (current) current.shape.forEach((row, y) => row.forEach((v, x) => { if (v) drawCell(current.x+x, current.y+y, current.color); }));
+}
+
+function loop(t) {
+  if (gameOver) return;
+  if (t - lastDrop > dropInterval) {
+    if (!collides(current.shape, current.x, current.y + 1)) current.y++;
+    else { merge(); clearLines(); spawn(); }
+    lastDrop = t;
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function move(dx) { if (gameOver) return; if (!collides(current.shape, current.x+dx, current.y)) current.x += dx; draw(); }
+function softDrop() {
+  if (gameOver) return;
+  if (!collides(current.shape, current.x, current.y + 1)) current.y++;
+  else { merge(); clearLines(); spawn(); }
+  draw();
+}
+
+document.getElementById('left').onclick = () => move(-1);
+document.getElementById('right').onclick = () => move(1);
+document.getElementById('rot').onclick = () => { if (!gameOver) { rotate(); draw(); } };
+document.getElementById('down').onclick = softDrop;
+
+document.addEventListener('keydown', e => {
+  if (gameOver) return;
+  if (e.key === 'ArrowLeft') move(-1);
+  else if (e.key === 'ArrowRight') move(1);
+  else if (e.key === 'ArrowDown') softDrop();
+  else if (e.key === 'ArrowUp') { rotate(); draw(); }
+});
+
+let touchX = 0, touchY = 0, touchT = 0;
+canvas.addEventListener('touchstart', e => {
+  touchX = e.touches[0].clientX; touchY = e.touches[0].clientY; touchT = Date.now();
+}, {passive: true});
+canvas.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - touchX;
+  const dy = e.changedTouches[0].clientY - touchY;
+  const dt = Date.now() - touchT;
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20 && dt < 250) { rotate(); draw(); }
+  else if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 1 : -1);
+  else if (dy > 40) softDrop();
+}, {passive: true});
+
+board = createBoard();
+spawn();
+requestAnimationFrame(() => { resize(); lastDrop = performance.now(); requestAnimationFrame(loop); });
+</script>
+</body>
+</html>
